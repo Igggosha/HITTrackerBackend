@@ -13,6 +13,7 @@ import {
   UploadedFile,
   UseGuards,
   UseInterceptors,
+  SetMetadata,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
@@ -28,6 +29,8 @@ import {
   ListBodyMetricsDto,
 } from './dto/body-metrics.dto';
 import { UsersService } from './users.service';
+import { DeleteOwnAccountDto } from './dto/delete-own-account.dto';
+import { LEGAL_ACCEPTANCE_BYPASS } from '../legal/legal.constants';
 
 @UseGuards(JwtGuard)
 @Controller('users')
@@ -40,6 +43,12 @@ export class UsersController {
       request.user!.id!,
       request.get('X-Profile-Contract') === 'v2',
     );
+  }
+
+  @Delete('me')
+  @SetMetadata(LEGAL_ACCEPTANCE_BYPASS, true)
+  deleteMe(@Req() request: Request, @Body() dto: DeleteOwnAccountDto) {
+    return this.usersService.deleteOwnAccount(request.user!.id!, dto);
   }
 
   @Get('me/username-availability')

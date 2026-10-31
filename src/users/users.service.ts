@@ -50,6 +50,7 @@ import {
 } from './dto/body-metrics.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { PresenceDto } from './dto/presence.dto';
+import { DeleteOwnAccountDto } from './dto/delete-own-account.dto';
 import {
   aggregateBodyMetrics,
   getBodyMetricRangeDetails,
@@ -730,6 +731,58 @@ export class UsersService {
     await this.storageService.remove(avatarKey);
 
     return { user: deletedUser };
+  }
+
+  async deleteOwnAccount(userId: number, dto: DeleteOwnAccountDto) {
+    const deleted = await db.transaction(async (tx) => {
+      const [account] = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          isSystemOwner: users.isSystemOwner,
+          avatarKey: users.avatarKey,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('update')
+        .limit(1);
+
+      if (!account) throw new NotFoundException('User not found');
+      if (account.isSystemOwner) {
+        throw new ForbiddenException(
+          'The system owner cannot use self-service account deletion',
+        );
+      }
+      if (account.email !== dto.email.trim().toLowerCase()) {
+        throw new BadRequestException({
+          message: 'Email confirmation does not match the account',
+          code: 'ACCOUNT_DELETE_EMAIL_MISMATCH',
+        });
+      }
+
+      const [row] = await tx
+        .delete(users)
+        .where(eq(users.id, userId))
+        .returning({
+          id: users.id,
+          avatarKey: users.avatarKey,
+        });
+      if (!row) throw new NotFoundException('User not found');
+
+      await this.outbox.enqueue(tx, {
+        type: 'user.deleted',
+        aggregateId: userId,
+        payload: {
+          userId,
+          deletedByUserId: userId,
+          deletedAt: new Date().toISOString(),
+        },
+      });
+      return row;
+    });
+
+    await this.storageService.remove(deleted.avatarKey);
+    return { deleted: true };
   }
 
   /**

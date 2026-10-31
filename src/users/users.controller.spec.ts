@@ -11,6 +11,7 @@ describe('UsersController body metrics', () => {
   let controller: UsersController;
   const usersService = {
     createBodyMetric: jest.fn(),
+    deleteOwnAccount: jest.fn(),
     getBodyMetrics: jest.fn(),
     touchPresence: jest.fn(),
   };
@@ -22,6 +23,17 @@ describe('UsersController body metrics', () => {
     }).compile();
     controller = module.get(UsersController);
     jest.clearAllMocks();
+  });
+
+  it('derives self-deletion ownership from the authenticated user', async () => {
+    const request = { user: { id: 42 } } as unknown as Request;
+    const dto = { email: 'user@example.com', confirmed: true as const };
+    usersService.deleteOwnAccount.mockResolvedValue({ deleted: true });
+
+    await expect(controller.deleteMe(request, dto)).resolves.toEqual({
+      deleted: true,
+    });
+    expect(usersService.deleteOwnAccount).toHaveBeenCalledWith(42, dto);
   });
 
   it('passes only the authenticated user id to body-metric operations', async () => {

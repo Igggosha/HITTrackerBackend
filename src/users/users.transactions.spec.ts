@@ -238,6 +238,55 @@ describe('UsersService transactions', () => {
     expect(remove).toHaveBeenCalledWith('uploads/avatars/5/a.webp');
   });
 
+  it('deletes only the authenticated account after exact email confirmation', async () => {
+    fake.returns('select', users, [
+      {
+        id: 5,
+        email: 'gone@example.com',
+        isSystemOwner: false,
+        avatarKey: 'uploads/avatars/5/a.webp',
+      },
+    ]);
+    fake.returns('delete', users, [
+      { id: 5, avatarKey: 'uploads/avatars/5/a.webp' },
+    ]);
+
+    await expect(
+      service.deleteOwnAccount(5, {
+        email: ' GONE@example.com ',
+        confirmed: true,
+      }),
+    ).resolves.toEqual({ deleted: true });
+
+    expect(inserted(outboxEvents)[0]).toMatchObject({
+      eventType: 'user.deleted',
+      aggregateId: '5',
+      payload: { userId: 5, deletedByUserId: 5 },
+    });
+    expect(remove).toHaveBeenCalledWith('uploads/avatars/5/a.webp');
+  });
+
+  it('rejects a mismatched email before deleting the account', async () => {
+    fake.returns('select', users, [
+      {
+        id: 5,
+        email: 'user@example.com',
+        isSystemOwner: false,
+        avatarKey: null,
+      },
+    ]);
+
+    await expect(
+      service.deleteOwnAccount(5, {
+        email: 'other@example.com',
+        confirmed: true,
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'ACCOUNT_DELETE_EMAIL_MISMATCH' },
+    });
+    expect(fake.find('delete')).toHaveLength(0);
+  });
+
   it('records a body metric and its event in one transaction', async () => {
     const recordedAt = new Date('2026-09-27T08:00:00Z');
     fake.returns('insert', userBodyMetrics, [
