@@ -13,6 +13,22 @@ import {
 } from 'class-validator';
 
 export class RegisterDto {
+  @IsIn([true])
+  ageConfirmed!: true;
+
+  @IsString()
+  @IsNotEmpty()
+  termsVersion!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  privacyVersion!: string;
+
+  @IsIn(['en', 'uk'])
+  language!: 'en' | 'uk';
+
+  @IsIn(['web', 'android', 'ios'])
+  source!: 'web' | 'android' | 'ios';
   @IsString()
   @IsNotEmpty()
   @MaxLength(50)

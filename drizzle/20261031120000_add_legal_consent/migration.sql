@@ -1,0 +1,11 @@
+ALTER TABLE "pending_registrations" ADD COLUMN "age_confirmed" boolean DEFAULT false NOT NULL;
+ALTER TABLE "pending_registrations" ADD COLUMN "terms_version" text DEFAULT '' NOT NULL;
+ALTER TABLE "pending_registrations" ADD COLUMN "privacy_version" text DEFAULT '' NOT NULL;
+ALTER TABLE "pending_registrations" ADD COLUMN "language" text DEFAULT '' NOT NULL;
+ALTER TABLE "pending_registrations" ADD COLUMN "source" text DEFAULT '' NOT NULL;
+CREATE TABLE "user_legal_actions" ("id" serial PRIMARY KEY, "user_id" integer NOT NULL REFERENCES "users"("id") ON DELETE cascade, "action_key" text NOT NULL, "version" text NOT NULL, "language" text NOT NULL, "source" text NOT NULL, "created_at" timestamptz DEFAULT now() NOT NULL);
+CREATE INDEX "user_legal_actions_user_idx" ON "user_legal_actions" ("user_id");
+ALTER TABLE "user_legal_actions" ADD CONSTRAINT "user_legal_actions_action_key_check" CHECK ("action_key" IN ('age_confirmation', 'terms_acceptance', 'privacy_acknowledgement'));
+ALTER TABLE "user_legal_actions" ADD CONSTRAINT "user_legal_actions_language_check" CHECK ("language" IN ('en', 'uk'));
+ALTER TABLE "user_legal_actions" ADD CONSTRAINT "user_legal_actions_source_check" CHECK ("source" IN ('web', 'android', 'ios'));
+ALTER TABLE "user_legal_actions" ADD CONSTRAINT "user_legal_actions_user_action_version_key" UNIQUE ("user_id", "action_key", "version");

@@ -21,6 +21,7 @@ const mockTxInsertValues = jest.fn();
 const mockTxUpdateReturning = jest.fn();
 const mockTxFor = jest.fn(() => ({ limit: mockTxLimit }));
 const mockUpsertReturning = jest.fn();
+const mockLegalWhere = jest.fn();
 const tx = {
   rollback: jest.fn(),
   execute: jest.fn(),
@@ -52,13 +53,29 @@ jest.mock('../db/db', () => {
     db,
     primaryDb: {
       select: jest.fn(() => ({
-        from: () => ({ where: () => ({ limit: mockLimit }) }),
+        from: () => ({
+          where: () => ({
+            limit: mockLimit,
+            then: (
+              resolve: (value: unknown) => unknown,
+              reject: (reason: unknown) => unknown,
+            ) => mockLegalWhere().then(resolve, reject),
+          }),
+        }),
       })),
     },
   };
 });
 
 jest.mock('bcrypt', () => ({ compare: jest.fn(), hash: jest.fn() }));
+
+const currentLegalRegistration = {
+  ageConfirmed: true as const,
+  termsVersion: '2026-10-31',
+  privacyVersion: '2026-10-31',
+  language: 'en' as const,
+  source: 'web' as const,
+};
 
 describe('AuthService registration', () => {
   const jwtService = { sign: jest.fn(() => 'access-token') };
@@ -81,7 +98,10 @@ describe('AuthService registration', () => {
     mockTxReturning.mockReset();
     mockTxDeleteWhere.mockReset();
     mockTxInsertValues.mockReset();
-    mockTxInsertValues.mockReturnValue({ returning: mockTxReturning });
+    mockTxInsertValues.mockReturnValue({
+      returning: mockTxReturning,
+      onConflictDoNothing: jest.fn().mockResolvedValue(undefined),
+    });
     mockTxUpdateReturning.mockReset();
     (db.transaction as jest.Mock).mockImplementation((callback) =>
       callback(tx),
@@ -92,15 +112,17 @@ describe('AuthService registration', () => {
     mockUpsertReturning.mockReset();
     mockUpsertReturning.mockResolvedValue([{ email: 'stored@example.com' }]);
     mockOnConflictDoUpdate.mockReturnValue({ returning: mockUpsertReturning });
+    mockLegalWhere.mockReset();
+    mockLegalWhere.mockResolvedValue([]);
   });
 
-  it('accepts a legacy payload without fullName', async () => {
+  it('requires the current legal registration fields', async () => {
     const dto = Object.assign(new RegisterDto(), {
       email: 'legacy@example.com',
       password: 'password1234',
     });
 
-    await expect(validate(dto)).resolves.toHaveLength(0);
+    await expect(validate(dto)).resolves.toHaveLength(5);
   });
 
   it('AUTH-REG-003 accepts a legacy client and derives only a display name', async () => {
@@ -109,6 +131,7 @@ describe('AuthService registration', () => {
       .mockResolvedValueOnce('password-hash')
       .mockResolvedValueOnce('verification-code-hash');
     await service.register({
+      ...currentLegalRegistration,
       email: ' Legacy@Example.com ',
       password: 'password123',
     });
@@ -130,6 +153,7 @@ describe('AuthService registration', () => {
       .mockResolvedValueOnce('verification-code-hash');
 
     await service.register({
+      ...currentLegalRegistration,
       displayName: 'Bohdan',
       email: 'bohdan@example.com',
       password: 'Password1',
@@ -211,6 +235,7 @@ describe('AuthService registration', () => {
       lockedUntil: null,
       attempts: 0,
       verificationCodeHash: 'verification-code-hash',
+      ...currentLegalRegistration,
     };
     mockTxLimit.mockResolvedValueOnce([pending]).mockResolvedValueOnce([]);
     mockTxReturning.mockResolvedValueOnce([
@@ -235,6 +260,33 @@ describe('AuthService registration', () => {
         registeredAt: '2026-09-27T10:00:00.000Z',
       },
     });
+  });
+
+  it('rejects a legacy pending registration without legal acceptance', async () => {
+    mockTxLimit.mockResolvedValueOnce([
+      {
+        email: 'legacy@example.com',
+        expiresAt: new Date(Date.now() + 60_000),
+        lockedUntil: null,
+        attempts: 0,
+        verificationCodeHash: 'verification-code-hash',
+        ageConfirmed: false,
+        termsVersion: '',
+        privacyVersion: '',
+      },
+    ]);
+    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+    await expect(
+      service.verifyRegistration({
+        email: 'legacy@example.com',
+        code: '123456',
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'LEGAL_ACCEPTANCE_REQUIRED' },
+      status: 400,
+    });
+    expect(tx.insert).not.toHaveBeenCalled();
   });
 
   it('AUTH-VERIFY-005 locks the pending row and commits a failed attempt', async () => {
@@ -291,7 +343,11 @@ describe('AuthService registration', () => {
     mockUpsertReturning.mockResolvedValueOnce([]);
 
     await expect(
-      service.register({ email: 'user@example.com', password: 'Password1' }),
+      service.register({
+        ...currentLegalRegistration,
+        email: 'user@example.com',
+        password: 'Password1',
+      }),
     ).rejects.toMatchObject({ status: 429 });
     expect(mockOnConflictDoUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ setWhere: expect.anything() }),

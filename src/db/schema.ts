@@ -16,6 +16,7 @@ import {
   text,
   time,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -536,7 +537,48 @@ export const pendingRegistrations = pgTable('pending_registrations', {
   expiresAt: timestamp('expires_at').notNull(),
   attempts: integer('attempts').notNull().default(0),
   lockedUntil: timestamp('locked_until'),
+  ageConfirmed: boolean('age_confirmed').notNull().default(false),
+  termsVersion: text('terms_version').notNull().default(''),
+  privacyVersion: text('privacy_version').notNull().default(''),
+  language: text('language').notNull().default(''),
+  source: text('source').notNull().default(''),
 });
+
+export const legalActions = pgTable(
+  'user_legal_actions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    actionKey: text('action_key').notNull(),
+    version: text('version').notNull(),
+    language: text('language').notNull(),
+    source: text('source').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => ({
+    uniqueAcceptance: unique('user_legal_actions_user_action_version_key').on(
+      table.userId,
+      table.actionKey,
+      table.version,
+    ),
+    actionKeyCheck: check(
+      'user_legal_actions_action_key_check',
+      sql`${table.actionKey} in ('age_confirmation', 'terms_acceptance', 'privacy_acknowledgement')`,
+    ),
+    languageCheck: check(
+      'user_legal_actions_language_check',
+      sql`${table.language} in ('en', 'uk')`,
+    ),
+    sourceCheck: check(
+      'user_legal_actions_source_check',
+      sql`${table.source} in ('web', 'android', 'ios')`,
+    ),
+  }),
+);
 
 // ================= BODY TRACKING =================
 

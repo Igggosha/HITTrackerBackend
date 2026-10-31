@@ -32,6 +32,7 @@ import { AdminObservabilityModule } from './admin-observability/admin-observabil
 import { CatalogSearchModule } from './catalog-search/catalog-search.module';
 import { FirebaseModule } from './firebase/firebase.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { LegalModule } from './legal/legal.module';
 import { createClient } from 'redis';
 import { RedisThrottlerStorage } from './security/redis-throttler.storage';
 import {
@@ -177,6 +178,7 @@ import {
     CatalogSearchModule,
     FirebaseModule,
     NotificationsModule,
+    LegalModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: HttpExceptionFilter },

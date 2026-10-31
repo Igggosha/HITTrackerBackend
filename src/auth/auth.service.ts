@@ -14,12 +14,13 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, gt, isNull, lte, or } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, or } from 'drizzle-orm';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { db, primaryDb } from '../db/db';
 import {
   authRefreshSessions,
+  legalActions,
   oauthLoginCodes,
   pendingRegistrations,
   users,
@@ -48,6 +49,11 @@ import type { DbTransaction } from '../outbox/transaction';
 import { MfaService } from './mfa.service';
 import { requiresMfa } from './roles';
 import { assertNotSuspended } from './account-suspension';
+import {
+  currentVersionForLegalAction,
+  LEGAL_CURRENT_VERSIONS,
+  LEGAL_REQUIRED_ACTIONS,
+} from '../legal/legal.constants';
 
 export type GoogleUser = {
   email: string;
@@ -55,6 +61,7 @@ export type GoogleUser = {
 };
 
 type VerificationOutcome =
+  | { kind: 'legal_acceptance_required' }
   | { kind: 'not_found' }
   | { kind: 'locked'; lockedUntil: Date }
   | { kind: 'expired' }
@@ -86,6 +93,12 @@ export class AuthService {
   // EN: Normalizes registration input, stores only hashes, and sends a time-limited verification code.
   // UK: Нормалізує реєстраційні дані, зберігає лише хеші та надсилає обмежений у часі код перевірки.
   async register(dto: RegisterDto) {
+    if (
+      dto.termsVersion !== LEGAL_CURRENT_VERSIONS.terms ||
+      dto.privacyVersion !== LEGAL_CURRENT_VERSIONS.privacy
+    ) {
+      throw new BadRequestException({ code: 'LEGAL_VERSION_REQUIRED' });
+    }
     const email = dto.email.trim().toLowerCase();
     const displayName =
       dto.displayName?.trim() || dto.fullName?.trim() || email.split('@', 1)[0];
@@ -143,6 +156,11 @@ export class AuthService {
         verificationCodeHash,
         expiresAt,
         attempts: 0,
+        ageConfirmed: dto.ageConfirmed,
+        termsVersion: dto.termsVersion,
+        privacyVersion: dto.privacyVersion,
+        language: dto.language,
+        source: dto.source,
       })
       .onConflictDoUpdate({
         target: pendingRegistrations.email,
@@ -153,6 +171,11 @@ export class AuthService {
           expiresAt,
           attempts: 0,
           lockedUntil: null,
+          ageConfirmed: dto.ageConfirmed,
+          termsVersion: dto.termsVersion,
+          privacyVersion: dto.privacyVersion,
+          language: dto.language,
+          source: dto.source,
         },
         setWhere: or(
           isNull(pendingRegistrations.lockedUntil),
@@ -235,6 +258,14 @@ export class AuthService {
             return { kind: 'invalid_code', attempts };
           }
 
+          if (
+            !pending.ageConfirmed ||
+            pending.termsVersion !== LEGAL_CURRENT_VERSIONS.terms ||
+            pending.privacyVersion !== LEGAL_CURRENT_VERSIONS.privacy
+          ) {
+            return { kind: 'legal_acceptance_required' };
+          }
+
           const [existingUser] = await tx
             .select()
             .from(users)
@@ -251,6 +282,32 @@ export class AuthService {
               passwordHash: pending.passwordHash,
             })
             .returning();
+          await tx
+            .insert(legalActions)
+            .values([
+              {
+                userId: newUser.id,
+                actionKey: 'age_confirmation',
+                version: pending.termsVersion,
+                language: pending.language,
+                source: pending.source,
+              },
+              {
+                userId: newUser.id,
+                actionKey: 'terms_acceptance',
+                version: pending.termsVersion,
+                language: pending.language,
+                source: pending.source,
+              },
+              {
+                userId: newUser.id,
+                actionKey: 'privacy_acknowledgement',
+                version: pending.privacyVersion,
+                language: pending.language,
+                source: pending.source,
+              },
+            ])
+            .onConflictDoNothing();
 
           await tx
             .delete(pendingRegistrations)
@@ -273,6 +330,11 @@ export class AuthService {
     // Errors are raised after the transaction so the attempt counter, the
     // lockout and the expired-row cleanup are committed, not rolled back.
     switch (outcome.kind) {
+      case 'legal_acceptance_required':
+        throw new BadRequestException({
+          message: 'Legal acceptance is required. Please restart registration.',
+          code: 'LEGAL_ACCEPTANCE_REQUIRED',
+        });
       case 'not_found':
         throw new BadRequestException({
           message: 'Registration request not found or expired.',
@@ -666,7 +728,7 @@ export class AuthService {
         return Date.now();
       },
     );
-    return this.createAuthResponse(
+    return await this.createAuthResponse(
       message,
       user,
       refreshToken,
@@ -746,7 +808,7 @@ export class AuthService {
 
         return {
           kind: 'refreshed' as const,
-          response: this.createAuthResponse(
+          response: await this.createAuthResponse(
             'Session refreshed',
             user,
             nextRefreshToken,
@@ -783,7 +845,7 @@ export class AuthService {
 
   // EN: Builds the public auth payload, signing short-lived access claims and stripping private user fields.
   // UK: Формує публічну auth-відповідь, підписує короткоживучі access claims і прибирає приватні поля.
-  private createAuthResponse(
+  private async createAuthResponse(
     message: string,
     user: AuthUser,
     refreshToken: string,
@@ -804,7 +866,31 @@ export class AuthService {
       ),
       refreshToken,
       user: this.toPublicUser(user),
+      legalAcceptanceRequired: await this.hasLegalAcceptanceRequired(user.id),
     };
+  }
+
+  private async hasLegalAcceptanceRequired(userId: number) {
+    const rows = await primaryDb
+      .select({
+        actionKey: legalActions.actionKey,
+        version: legalActions.version,
+      })
+      .from(legalActions)
+      .where(
+        and(
+          eq(legalActions.userId, userId),
+          inArray(legalActions.actionKey, [...LEGAL_REQUIRED_ACTIONS]),
+        ),
+      );
+    return LEGAL_REQUIRED_ACTIONS.some(
+      (key) =>
+        !rows.some(
+          (row) =>
+            row.actionKey === key &&
+            row.version === currentVersionForLegalAction(key),
+        ),
+    );
   }
 
   // EN: Starts MFA enrollment through the dedicated MFA service using its challenge token.
