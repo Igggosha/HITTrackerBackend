@@ -11,6 +11,7 @@ import { AuthService } from './auth.service';
 describe('AuthController', () => {
   let controller: AuthController;
   const authService = {
+    completePrimaryLogin: jest.fn(),
     createSession: jest.fn(),
     issueMobileOAuthCode: jest.fn(),
     login: jest.fn(),
@@ -85,6 +86,31 @@ describe('AuthController', () => {
     );
     expect(response.redirect).toHaveBeenCalledWith(
       expect.stringContaining('code=one-time-code'),
+    );
+  });
+
+  it('carries the legal acceptance requirement through the web OAuth redirect', async () => {
+    process.env.OAUTH_SUCCESS_REDIRECT_URL = 'https://app.example.test/login';
+    authService.loginWithGoogle.mockResolvedValue({
+      message: 'Google login successful',
+      user: { id: 1, role: 'user' },
+    });
+    authService.completePrimaryLogin.mockResolvedValue({
+      accessToken: 'access',
+      refreshToken: 'refresh',
+      user: { id: 1, role: 'user' },
+      legalAcceptanceRequired: true,
+    });
+    const request = {
+      session: {},
+      user: { email: 'user@example.com', googleId: 'google-id' },
+    } as any;
+    const response = { cookie: jest.fn(), redirect: jest.fn() } as any;
+
+    await controller.googleAuthCallback(request, response);
+
+    expect(response.redirect).toHaveBeenCalledWith(
+      expect.stringMatching(/#accessToken=access&legalAcceptanceRequired=true$/),
     );
   });
 

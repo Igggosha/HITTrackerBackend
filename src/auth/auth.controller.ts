@@ -304,6 +304,7 @@ export class AuthController {
         this.setRefreshCookie(response, result.refreshToken);
         url.hash = new URLSearchParams({
           accessToken: result.accessToken,
+          legalAcceptanceRequired: String(result.legalAcceptanceRequired),
         }).toString();
       } else {
         url.hash = new URLSearchParams({
