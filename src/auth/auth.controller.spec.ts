@@ -110,7 +110,9 @@ describe('AuthController', () => {
     await controller.googleAuthCallback(request, response);
 
     expect(response.redirect).toHaveBeenCalledWith(
-      expect.stringMatching(/#accessToken=access&legalAcceptanceRequired=true$/),
+      expect.stringMatching(
+        /#accessToken=access&legalAcceptanceRequired=true$/,
+      ),
     );
   });
 
